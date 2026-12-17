@@ -41,7 +41,7 @@ h2{font-size:1.05rem;margin:24px 0 4px}
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-compat.js"></script>
 <script>
-let col=null,db=null,hist=null,deudas=null,sel=null,aviso='';
+let col=null,db=null,hist=null,deudas=null,stats=null,sel=null,aviso='';
 try{
   firebase.initializeApp({apiKey:"AIzaSyDAE6659msK4VrzcvrSkILw6h8ThkcCBvg",authDomain:"pokerresidenza.firebaseapp.com",projectId:"pokerresidenza",storageBucket:"pokerresidenza.firebasestorage.app",messagingSenderId:"365652802088",appId:"1:365652802088:web:d5e6eda858df088a0bd31d"});
   db=firebase.firestore();col=db.collection('partidas');
@@ -50,7 +50,7 @@ const KEY='mesa-poker',app=document.getElementById('app');
 const nueva=()=>({v:'setup',min:'5',num:4,ps:[],draft:[]});
 let s=nueva();
 try{const g=JSON.parse(localStorage.getItem(KEY));if(g&&g.v)s=g}catch(e){}
-if(s.v==='hist'||s.v==='ver'||s.v==='deud')s.v='setup';
+if(s.v==='hist'||s.v==='ver'||s.v==='deud'||s.v==='stats')s.v='setup';
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};
 const cents=t=>{t=String(t).trim().replace(',','.');return /^\d+(\.\d{1,2})?$/.test(t)?Math.round(t*100):NaN};
 const eur=c=>(c/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
@@ -66,7 +66,7 @@ function render(){
     <label>Entrada mínima (€)<input id="min" data-k="min" inputmode="decimal" value="${esc(s.min)}"></label>
     <label>Jugadores<input id="num" type="number" min="2" max="20" value="${s.num}"></label></div>
     <label>Nombre y dinero que pone cada uno</label><div id="rows">${rows()}</div>
-    <p class="msg" id="msg"></p><button class="main" data-a="start">Empezar partida</button><button class="sec" data-a="hist">Historial</button><button class="sec" data-a="deud">Deudas</button>`;
+    <p class="msg" id="msg"></p><button class="main" data-a="start">Empezar partida</button><button class="sec" data-a="hist">Historial</button><button class="sec" data-a="deud">Deudas</button><button class="sec" data-a="stats">Estadísticas</button>`;
   }else if(s.v==='game'){
     h=`<div class="pot"><small>Bote en la mesa</small>${eur(pot())}</div>`+
     s.ps.map((p,i)=>`<div class="p"><span>${esc(p.n)}<em>Ha puesto ${eur(p.in)}</em></span>
@@ -87,6 +87,9 @@ function render(){
     <button class="sec" data-a="fix">Corregir cantidades</button><button class="sec" data-a="tirar">Cerrar sin guardar</button>`;
   }else if(s.v==='deud'){
     h=`<h1>Deudas</h1>`+(!deudas?`<p>${aviso?'':'Cargando…'}</p>`:!deudas.length?'<p>No hay deudas pendientes.</p>':deudas.map(t=>`<div class="p"><span>${esc(t.de)} debe a ${esc(t.a)}</span><b>${eur(t.cantidad)}</b></div>`).join(''))+
+    `<p class="msg err" id="msg">${esc(aviso)}</p><button class="main" data-a="inicio">Volver</button>`;
+  }else if(s.v==='stats'){
+    h=`<h1>Estadísticas</h1>`+(!stats?`<p>${aviso?'':'Cargando…'}</p>`:grafica(stats))+
     `<p class="msg err" id="msg">${esc(aviso)}</p><button class="main" data-a="inicio">Volver</button>`;
   }else if(s.v==='hist'){
     h=`<h1>Historial</h1>`+(!hist?'<p>Cargando…</p>':!hist.length?'<p>Todavía no hay partidas guardadas.</p>':hist.map((f,i)=>{
@@ -143,6 +146,11 @@ async function nube(a,i,b){
       const r=await limite(col.get({source:'server'}));
       deudas=global(r.docs.map(d=>d.data()));
       if(s.v==='deud')render();
+    }else if(a==='stats'){
+      stats=null;ir('stats');
+      const r=await limite(col.get({source:'server'}));
+      stats=r.docs.map(d=>d.data());
+      if(s.v==='stats')render();
     }else if(a==='pago'){
       const ref=col.doc(sel.id);
       await limite(db.runTransaction(async t=>{
@@ -155,6 +163,7 @@ async function nube(a,i,b){
     b.disabled=false;
     if(a==='hist'){hist=[];aviso='No se ha podido cargar el historial. Revisa la conexión.';render()}
     else if(a==='deud'){aviso='No se han podido cargar las deudas. Revisa la conexión.';render()}
+    else if(a==='stats'){aviso='No se han podido cargar las estadísticas. Revisa la conexión.';render()}
     else say('No se ha podido guardar. Revisa la conexión y vuelve a intentarlo.');
   }
 }
@@ -179,6 +188,38 @@ function recordar(nuevos){
   try{localStorage.setItem(NOM,JSON.stringify(nombres))}catch(e){}
 }
 const deFichas=docs=>docs.flatMap(d=>d.data().jugadores.map(j=>j.nombre));
+function grafica(fichas){
+  let total=0;const m=new Map();
+  for(const f of fichas)for(const j of f.jugadores){
+    total+=j.puso;const k=j.nombre.trim().toLowerCase(),r=m.get(k)||{n:j.nombre.trim(),d:0};
+    r.d+=j.retira-j.puso;m.set(k,r);
+  }
+  const g=[...m.values()].filter(x=>x.d>0).sort((a,b)=>b.d-a.d),suma=g.reduce((a,x)=>a+x.d,0);
+  let ini=0,arcos='';
+  const et=g.map((x,i)=>{
+    const pct=x.d/suma*100,ang=(ini+pct/2)/100*2*Math.PI-Math.PI/2,color=`hsl(${(150+i*137.5)%360} 55% 48%)`;
+    arcos+=`<circle cx="200" cy="0" r="72" fill="none" stroke="${color}" stroke-width="28" pathLength="100" stroke-dasharray="${pct} ${100-pct}" stroke-dashoffset="${-ini}" transform="rotate(-90 200 0)"/>`;
+    ini+=pct;
+    return{...x,pct,color,x:200+86*Math.cos(ang),y:86*Math.sin(ang),der:Math.cos(ang)>=0,ly:105*Math.sin(ang)};
+  });
+  for(const der of[true,false]){
+    let prev=-1e9;
+    const lado=et.filter(e=>e.der===der).sort((a,b)=>a.ly-b.ly);
+    for(const e of lado){e.ly=Math.max(e.ly,prev+36);prev=e.ly}
+    const sobra=lado.length?Math.max(0,prev-Math.max(105,(lado.length-1)*18)):0;
+    for(const e of lado)e.ly-=sobra;
+  }
+  const top=Math.min(-110,...et.map(e=>e.ly-20)),fin=Math.max(110,...et.map(e=>e.ly+24));
+  const txt=et.map(e=>{const x=e.der?306:94,anc=e.der?'start':'end';
+    return`<polyline points="${e.x},${e.y} ${e.der?302:98},${e.ly}" fill="none" stroke="${e.color}"/>
+    <text x="${x}" y="${e.ly-2}" text-anchor="${anc}" font-weight="600">${esc(e.n.length>11?e.n.slice(0,10)+'…':e.n)}</text>
+    <text x="${x}" y="${e.ly+13}" text-anchor="${anc}" font-size="11">${eur(e.d)} · ${Math.round(e.pct)} %</text>`}).join('');
+  return`<svg viewBox="0 ${top} 400 ${fin-top}" width="100%" role="img" aria-label="Reparto de las ganancias" fill="currentColor" font-size="13">
+  <circle cx="200" cy="0" r="72" fill="none" stroke="var(--line)" stroke-width="28"/>${arcos}${txt}
+  <text x="200" y="0" text-anchor="middle" font-size="18" font-weight="700">${eur(total)}</text>
+  <text x="200" y="17" text-anchor="middle" font-size="11">jugados en total</text></svg>`+
+  (g.length?'':'<p>Todavía no hay ganancias que mostrar.</p>');
+}
 function rows(){
   let h='';
   for(let i=0;i<s.num;i++){const d=s.draft[i]||{};
@@ -208,7 +249,7 @@ app.addEventListener('input',e=>{
 app.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   const a=b.dataset.a,p=s.ps[b.dataset.i];
-  if(['guardar','copiar','hist','pago','deud'].includes(a))return nube(a,+b.dataset.i,b);
+  if(['guardar','copiar','hist','pago','deud','stats'].includes(a))return nube(a,+b.dataset.i,b);
   if(a==='ver'){sel=hist[b.dataset.i];aviso='';return ir('ver')}
   if(a==='inicio')return ir('setup');
   if(a==='start'){
