@@ -40,7 +40,7 @@ h2{font-size:1.05rem;margin:24px 0 4px}
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-compat.js"></script>
 <script>
-let col=null,db=null,hist=null,sel=null,aviso='';
+let col=null,db=null,hist=null,deudas=null,sel=null,aviso='';
 try{
   firebase.initializeApp({apiKey:"AIzaSyDAE6659msK4VrzcvrSkILw6h8ThkcCBvg",authDomain:"pokerresidenza.firebaseapp.com",projectId:"pokerresidenza",storageBucket:"pokerresidenza.firebasestorage.app",messagingSenderId:"365652802088",appId:"1:365652802088:web:d5e6eda858df088a0bd31d"});
   db=firebase.firestore();col=db.collection('partidas');
@@ -49,7 +49,7 @@ const KEY='mesa-poker',app=document.getElementById('app');
 const nueva=()=>({v:'setup',min:'5',num:4,ps:[],draft:[]});
 let s=nueva();
 try{const g=JSON.parse(localStorage.getItem(KEY));if(g&&g.v)s=g}catch(e){}
-if(s.v==='hist'||s.v==='ver')s.v='setup';
+if(s.v==='hist'||s.v==='ver'||s.v==='deud')s.v='setup';
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};
 const cents=t=>{t=String(t).trim().replace(',','.');return /^\d+(\.\d{1,2})?$/.test(t)?Math.round(t*100):NaN};
 const eur=c=>(c/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
@@ -65,7 +65,7 @@ function render(){
     <label>Entrada mínima (€)<input id="min" data-k="min" inputmode="decimal" value="${esc(s.min)}"></label>
     <label>Jugadores<input id="num" type="number" min="2" max="20" value="${s.num}"></label></div>
     <label>Nombre y dinero que pone cada uno</label><div id="rows">${rows()}</div>
-    <p class="msg" id="msg"></p><button class="main" data-a="start">Empezar partida</button><button class="sec" data-a="hist">Historial</button>`;
+    <p class="msg" id="msg"></p><button class="main" data-a="start">Empezar partida</button><button class="sec" data-a="hist">Historial</button><button class="sec" data-a="deud">Deudas</button>`;
   }else if(s.v==='game'){
     h=`<div class="pot"><small>Bote en la mesa</small>${eur(pot())}</div>`+
     s.ps.map((p,i)=>`<div class="p"><span>${esc(p.n)}<em>Ha puesto ${eur(p.in)}</em></span>
@@ -84,6 +84,9 @@ function render(){
     h=`<h1>Cuentas</h1>${cuentas(ficha(),false)}<p class="msg" id="msg"></p>
     <button class="main" data-a="guardar">Guardar mesa y cerrar</button><button class="sec" data-a="copiar">Copiar resumen</button>
     <button class="sec" data-a="fix">Corregir cantidades</button><button class="sec" data-a="tirar">Cerrar sin guardar</button>`;
+  }else if(s.v==='deud'){
+    h=`<h1>Deudas</h1>`+(!deudas?`<p>${aviso?'':'Cargando…'}</p>`:!deudas.length?'<p>No hay deudas pendientes.</p>':deudas.map(t=>`<div class="p"><span>${esc(t.de)} debe a ${esc(t.a)}</span><b>${eur(t.cantidad)}</b></div>`).join(''))+
+    `<p class="msg err" id="msg">${esc(aviso)}</p><button class="main" data-a="inicio">Volver</button>`;
   }else if(s.v==='hist'){
     h=`<h1>Historial</h1>`+(!hist?'<p>Cargando…</p>':!hist.length?'<p>Todavía no hay partidas guardadas.</p>':hist.map((f,i)=>{
       const n=f.pagado.filter(x=>!x).length;
@@ -133,6 +136,11 @@ async function nube(a,i,b){
       const r=await limite(col.orderBy('fecha','desc').limit(50).get({source:'server'}));
       hist=r.docs.map(d=>({...d.data(),id:d.id}));
       if(s.v==='hist')render();
+    }else if(a==='deud'){
+      deudas=null;ir('deud');
+      const r=await limite(col.get({source:'server'}));
+      deudas=global(r.docs.map(d=>d.data()));
+      if(s.v==='deud')render();
     }else if(a==='pago'){
       const ref=col.doc(sel.id);
       await limite(db.runTransaction(async t=>{
@@ -144,8 +152,19 @@ async function nube(a,i,b){
   }catch(e){
     b.disabled=false;
     if(a==='hist'){hist=[];aviso='No se ha podido cargar el historial. Revisa la conexión.';render()}
+    else if(a==='deud'){aviso='No se han podido cargar las deudas. Revisa la conexión.';render()}
     else say('No se ha podido guardar. Revisa la conexión y vuelve a intentarlo.');
   }
+}
+function global(lista){
+  const m=new Map();
+  for(const f of lista)f.pagos.forEach((t,i)=>{
+    if(f.pagado[i])return;
+    const de=t.de.trim(),a=t.a.trim(),x=de.toLowerCase(),y=a.toLowerCase(),g=x<y?1:-1,k=JSON.stringify(g>0?[x,y]:[y,x]);
+    const r=m.get(k)||{p:g>0?de:a,q:g>0?a:de,c:0};
+    r.c+=g*t.cantidad;m.set(k,r);
+  });
+  return[...m.values()].filter(r=>r.c).map(r=>r.c>0?{de:r.p,a:r.q,cantidad:r.c}:{de:r.q,a:r.p,cantidad:-r.c}).sort((a,b)=>a.de.localeCompare(b.de,'es'));
 }
 function rows(){
   let h='';
@@ -176,7 +195,7 @@ app.addEventListener('input',e=>{
 app.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   const a=b.dataset.a,p=s.ps[b.dataset.i];
-  if(['guardar','copiar','hist','pago'].includes(a))return nube(a,+b.dataset.i,b);
+  if(['guardar','copiar','hist','pago','deud'].includes(a))return nube(a,+b.dataset.i,b);
   if(a==='ver'){sel=hist[b.dataset.i];aviso='';return ir('ver')}
   if(a==='inicio')return ir('setup');
   if(a==='start'){
