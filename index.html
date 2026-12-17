@@ -37,6 +37,7 @@ h2{font-size:1.05rem;margin:24px 0 4px}
 </head>
 <body>
 <main id="app"></main>
+<datalist id="nombres"></datalist>
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-compat.js"></script>
 <script>
@@ -73,7 +74,7 @@ function render(){
     <input class="add" id="add${i}" inputmode="decimal" placeholder="€" aria-label="Cantidad que añade ${esc(p.n)}">
     <button data-a="more" data-i="${i}">Sumar</button>
     ${p.late&&p.in===p.first?`<button data-a="del" data-i="${i}" aria-label="Quitar jugador">✕</button>`:''}</div>`).join('')+
-    `<h2>Añadir jugador</h2><div class="row"><input id="an" placeholder="Nombre" aria-label="Nombre"><input id="am" inputmode="decimal" placeholder="${esc(s.min)} €" aria-label="Dinero que pone"></div>
+    `<h2>Añadir jugador</h2><div class="row"><input list="nombres" autocomplete="off" id="an" placeholder="Nombre" aria-label="Nombre"><input id="am" inputmode="decimal" placeholder="${esc(s.min)} €" aria-label="Dinero que pone"></div>
     <button class="sec" data-a="add">Añadir a la mesa</button><p class="msg" id="msg"></p>
     <button class="main" data-a="end">Finalizar partida</button>`;
   }else if(s.v==='end'){
@@ -130,6 +131,7 @@ async function nube(a,i,b){
     if(a==='guardar'){
       say('Guardando…');
       await limite(col.doc(s.id).set(ficha()));
+      recordar(s.ps.map(p=>p.n));
       const m=s.min;s=nueva();s.min=m;ir('setup');
     }else if(a==='hist'){
       hist=null;ir('hist');
@@ -166,10 +168,21 @@ function global(lista){
   });
   return[...m.values()].filter(r=>r.c).map(r=>r.c>0?{de:r.p,a:r.q,cantidad:r.c}:{de:r.q,a:r.p,cantidad:-r.c}).sort((a,b)=>a.de.localeCompare(b.de,'es'));
 }
+const NOM='mesa-poker-nombres';
+let nombres=[];
+try{nombres=JSON.parse(localStorage.getItem(NOM))||[]}catch(e){}
+function recordar(nuevos){
+  const m=new Map();
+  for(const n of [...nuevos,...nombres]){const t=String(n).trim();if(t&&!/^jugador \d+$/i.test(t)&&!m.has(t.toLowerCase()))m.set(t.toLowerCase(),t)}
+  nombres=[...m.values()].sort((a,b)=>a.localeCompare(b,'es'));
+  document.getElementById('nombres').innerHTML=nombres.map(n=>`<option value="${esc(n)}">`).join('');
+  try{localStorage.setItem(NOM,JSON.stringify(nombres))}catch(e){}
+}
+const deFichas=docs=>docs.flatMap(d=>d.data().jugadores.map(j=>j.nombre));
 function rows(){
   let h='';
   for(let i=0;i<s.num;i++){const d=s.draft[i]||{};
-    h+=`<div class="row"><input data-d="${i}" data-f="n" placeholder="Jugador ${i+1}" aria-label="Nombre del jugador ${i+1}" value="${esc(d.n||'')}"><input data-d="${i}" data-f="m" inputmode="decimal" placeholder="${esc(s.min)} €" aria-label="Dinero del jugador ${i+1}" value="${esc(d.m||'')}"></div>`}
+    h+=`<div class="row"><input list="nombres" autocomplete="off" data-d="${i}" data-f="n" placeholder="Jugador ${i+1}" aria-label="Nombre del jugador ${i+1}" value="${esc(d.n||'')}"><input data-d="${i}" data-f="m" inputmode="decimal" placeholder="${esc(s.min)} €" aria-label="Dinero del jugador ${i+1}" value="${esc(d.m||'')}"></div>`}
   return h;
 }
 function jugador(n,txt,late){
@@ -231,6 +244,8 @@ app.addEventListener('click',e=>{
   save();render();scrollTo(0,y);
 });
 render();
+recordar([]);
+if(col)col.get().then(r=>recordar(deFichas(r.docs))).catch(()=>{});
 </script>
 </body>
 </html>
